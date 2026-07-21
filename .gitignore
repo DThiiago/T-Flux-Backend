@@ -1,0 +1,21 @@
+# Dependências
+node_modules/
+
+# Builds e Compilação
+dist/
+build/
+.vite/
+
+# Variáveis de Ambiente
+.env
+.env.production
+!.env.example
+
+# Logs do Sistema
+*.log
+npm-debug.log*
+
+# Configurações de SO e IDE
+.DS_Store
+.vscode/
+.idea/

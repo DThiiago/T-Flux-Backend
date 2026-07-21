@@ -1,0 +1,557 @@
+// prisma/schema.prisma
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ==========================================
+// ENUMS GLOBAIS
+// ==========================================
+enum TransactionStatus {
+  FINALIZADO
+  COBRANCA_NAO_SUCEDIDA
+  ANALISE_DE_RISCO_REPROVADA
+  REMOVIDA
+  REVERTIDA
+  PAGAMENTOS_COM_ERRO
+  THREE_DS_REPROVADA
+  THREE_DS_COM_ERRO
+  CHARGE_BACK
+  AGUARDANDO_COBRANCA
+  INICIADO
+  VALIDACAO_THREE_DS_REQUISITADA
+  ANALISE_DE_RISCO_INICIADA
+  PAGAMENTOS_INICIADOS
+  CRIADO
+  COBRANCA_SUCEDIDA
+  ANALISE_DE_RISCO_APROVADA
+  PAGAMENTOS_FINALIZADOS
+  THREE_DS_APROVADA
+  EM_DISPUTA
+  AGUARDANDO_LIQUIDACAO
+}
+
+enum OriginType {
+  POS
+  TOTEM
+  ONLINE
+}
+
+enum TicketStatus {
+  NOVO
+  EM_ATENDIMENTO
+  AGUARDANDO_RESPOSTA
+  AGUARDANDO_CLIENTE
+  RESOLVIDO
+  CANCELADO
+}
+
+enum TicketPriority {
+  BAIXA
+  MEDIA
+  ALTA
+  CRITICA
+}
+
+enum TicketCategory {
+  RELATAR_ERRO
+  BAIXA_NOTA_FISCAL
+  CORRECAO_BOLETO
+  ALTERACAO_CADASTRO
+  SOLICITACAO_OPERACIONAL
+  SOLICITACAO_EQUIPAMENTOS
+  OUTROS
+}
+
+enum NotificationPriority {
+  INFO
+  ALERTA
+  CRITICO
+}
+
+// ==========================================
+// 1. RBAC & USERS
+// ==========================================
+model User {
+  id               String            @id @default(uuid())
+  matricula        String            @unique
+  nome             String
+  email            String            @unique
+  senha            String
+  contato          String?
+  endereco         String?
+  avatarUrl        String?
+  postoTrabalho    String
+  status           String            @default("Ativo")
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  roleId           String
+  role             Role              @relation(fields: [roleId], references: [id])
+
+  vendas                 Sale[]
+  linksGerados           PaymentLink[]
+  simulacoes             Simulation[]
+  notificacoes           Notification[]
+  conversasParticipando  ConversationMember[]
+  mensagensEnviadas      Message[]
+  ticketsCriados         Ticket[]          @relation("ClienteTicket")
+  ticketsAtendidos       Ticket[]          @relation("AgenteTicket")
+  visualizacoesLink      LinkViewHistory[]
+  
+  auditLogs              AuditLog[]
+  loginHistory           LoginHistory[]
+  accessHistory          AccessHistory[]
+  mensagensLidas         MessageRead[]
+  manuaisAcessados       ManualAccessLog[]
+  terminalHistories      TerminalHistory[]
+
+  exportHistory          ExportHistory[]
+  scheduledReports       ScheduledReport[]
+}
+
+model Role {
+  id          String            @id @default(uuid())
+  nome        String            @unique
+  descricao   String?
+  usuarios    User[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String            @id @default(uuid())
+  slug        String            @unique
+  descricao   String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  @@id([roleId, permissionId])
+}
+
+// ==========================================
+// 2. TERMINAIS (POS)
+// ==========================================
+enum TerminalStatus {
+  ONLINE
+  OFFLINE
+  MANUTENCAO
+  BLOQUEADO
+  INATIVO
+}
+
+enum TerminalEventType {
+  ONLINE
+  OFFLINE
+  MANUTENCAO
+  HEARTBEAT
+  ERRO
+  REINICIALIZACAO
+  BLOQUEIO
+  DESBLOQUEIO
+  ALTERACAO_MANUAL
+  FIRMWARE_ATUALIZADO
+  CONFIGURACAO_ALTERADA
+}
+
+model Terminal {
+  id               String         @id @default(uuid())
+  identificador    String         @unique
+  status           TerminalStatus @default(ONLINE)
+
+  // Hardware / Info
+  fabricante       String?
+  modelo           String?
+  serialNumber     String?
+  patrimonio       String?
+
+  // Estabelecimento
+  merchantId       String?
+  estabelecimento  String?
+  cidade           String?
+  estado           String?
+  endereco         String?
+  localizacao      String?
+
+  // Rede & Software
+  firmwareVersion  String?
+  appVersion       String?
+  chipOperadora    String?
+  chipNumero       String?
+  imei             String?
+  iccid            String?
+  macAddress       String?
+  ipAddress        String?
+
+  // Health / Telemetria
+  nivelSinal       Int?
+  nivelBateria     Int?
+  temperatura      Float?
+  latitude         Float?
+  longitude        Float?
+  ultimaConexao    DateTime?
+  ultimaVenda      DateTime?
+
+  // Operacional
+  expedienteInicio String         @default("08:00")
+  expedienteFim    String         @default("18:00")
+  observacoes      String?
+  deletedAt        DateTime?
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  vendas           Sale[]
+  historico        TerminalHistory[]
+}
+
+model TerminalHistory {
+  id          String            @id @default(uuid())
+  evento      TerminalEventType
+  descricao   String?
+  dadosAntes  Json?
+  dadosDepois Json?
+  operadorId  String?
+  createdAt   DateTime          @default(now())
+
+  terminalId  String
+  terminal    Terminal          @relation(fields: [terminalId], references: [id], onDelete: Cascade)
+  operador    User?             @relation(fields: [operadorId], references: [id])
+
+  @@index([terminalId])
+  @@index([createdAt])
+}
+
+// ==========================================
+// 3. VENDAS & CHECKOUT (LINKS)
+// ==========================================
+model Sale {
+  id                String            @id @default(uuid())
+  origem            OriginType        @default(ONLINE)
+  valor             Float
+  status            TransactionStatus @default(INICIADO)
+  dataProcessamento DateTime          @default(now())
+  
+  userId            String
+  user              User              @relation(fields: [userId], references: [id])
+  terminalId        String?
+  terminal          Terminal?         @relation(fields: [terminalId], references: [id])
+  paymentLinkId     String?           @unique
+  paymentLink       PaymentLink?      @relation(fields: [paymentLinkId], references: [id])
+}
+
+model PaymentLink {
+  id                       String       @id @default(uuid())
+  tokenUnico               String       @unique @default(uuid())
+  clienteNome              String
+  emailNotificado          String
+  valor                    Float
+  status                   String       @default("Pendente")
+  cliques                  Int          @default(0)
+  motivoAbandono           String?
+  expiracao                DateTime
+  formasPagamentoAceitas   String       @default("Cartão de crédito, Pix")
+  parcelaFixa              Int          @default(1)
+  redirecionamentoSucesso  String?
+  redirecionamentoExpirado String?
+  createdAt                DateTime     @default(now())
+
+  userId                   String
+  user                     User         @relation(fields: [userId], references: [id])
+  sale                     Sale?
+  historicoVisualizacoes   LinkViewHistory[]
+}
+
+model LinkViewHistory {
+  id            String      @id @default(uuid())
+  dataAcesso    DateTime    @default(now())
+  ipAddress     String?
+  
+  paymentLinkId String
+  paymentLink   PaymentLink @relation(fields: [paymentLinkId], references: [id])
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+}
+
+// ==========================================
+// 4. SIMULAÇÕES
+// ==========================================
+model Simulation {
+  id             String   @id @default(uuid())
+  valorOriginal  Float
+  parcelas       Int
+  valorParcelado Float
+  taxaAplicada   Float
+  createdAt      DateTime @default(now())
+
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+}
+
+// ==========================================
+// 5. CHAT ENGINE
+// ==========================================
+model Conversation {
+  id            String               @id @default(uuid())
+  slug          String               @unique
+  titulo        String?
+  isGrupo       Boolean              @default(false)
+  createdAt     DateTime             @default(now())
+  members       ConversationMember[]
+  messages      Message[]
+}
+
+model ConversationMember {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([conversationId, userId])
+}
+
+model Message {
+  id                    String       @id @default(uuid())
+  texto                 String
+  data                  DateTime     @default(now())
+  isWhisper             Boolean      @default(false)
+  destinatarioExclusivo String?
+  tagTratativa          String?
+
+  conversationId        String
+  conversation          Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id])
+  
+  readReceipts          MessageRead[]
+  attachments           Attachment[]
+}
+
+model MessageRead {
+  id        String   @id @default(uuid())
+  leituraEm DateTime @default(now())
+  
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Attachment {
+  id        String   @id @default(uuid())
+  fileUrl   String
+  fileName  String
+  fileType  String
+  createdAt DateTime @default(now())
+
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 6. TICKETS
+// ==========================================
+model Ticket {
+  id            String         @id @default(uuid())
+  numero        Int            @unique @default(autoincrement())
+  titulo        String
+  descricao     String
+  status        TicketStatus   @default(NOVO)
+  prioridade    TicketPriority @default(MEDIA)
+  categoria     TicketCategory
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  closedAt      DateTime?
+
+  clienteId     String
+  cliente       User           @relation("ClienteTicket", fields: [clienteId], references: [id])
+  responsavelId String?
+  responsavel   User?          @relation("AgenteTicket", fields: [responsavelId], references: [id])
+  
+  mensagens     TicketMessage[]
+  anexos        TicketAttachment[]
+  historico     TicketHistory[]
+}
+
+model TicketMessage {
+  id        String   @id @default(uuid())
+  texto     String
+  enviadoEm DateTime @default(now())
+  autorNome String
+
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model TicketAttachment {
+  id        String   @id @default(uuid())
+  fileUrl   String
+  fileName  String
+  createdAt DateTime @default(now())
+
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model TicketHistory {
+  id        String   @id @default(uuid())
+  acao      String   // Ex: "Status alterado de ABERTO para EM_ANDAMENTO"
+  data      DateTime @default(now())
+
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 7. NOTIFICAÇÕES
+// ==========================================
+model Notification {
+  id        String               @id @default(uuid())
+  titulo    String
+  mensagem  String
+  lida      Boolean              @default(false)
+  prioridade NotificationPriority @default(INFO)
+  createdAt DateTime             @default(now())
+
+  userId    String
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 8. TREINAMENTOS E QUIZZES
+// ==========================================
+model Training {
+  id          String   @id @default(uuid())
+  titulo      String
+  orgao       String
+  descricao   String?
+  videoUrl    String?
+  pdfUrl      String?
+  createdAt   DateTime @default(now())
+}
+
+// ==========================================
+// 9. MANUAIS
+// ==========================================
+model ManualCategory {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  manuais   Manual[]
+}
+
+model Manual {
+  id             String          @id @default(uuid())
+  titulo         String
+  descricao      String?
+  fileUrl        String
+  createdAt      DateTime        @default(now())
+
+  categoryId     String
+  category       ManualCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  accessLogs     ManualAccessLog[]
+}
+
+model ManualAccessLog {
+  id        String   @id @default(uuid())
+  data      DateTime @default(now())
+
+  manualId  String
+  manual    Manual   @relation(fields: [manualId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// 10. AUDITORIA (SIEM & ACESSO)
+// ==========================================
+model AuditLog {
+  id             String   @id @default(uuid())
+  requestId      String?
+  endpoint       String
+  method         String
+  ip             String
+  userAgent      String?
+  payload        Json?
+  responseStatus Int?
+  executionTime  Int?     // milliseconds
+  createdAt      DateTime @default(now())
+
+  userId         String?
+  user           User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([requestId])
+}
+
+model LoginHistory {
+  id        String   @id @default(uuid())
+  timestamp DateTime @default(now())
+  ipAddress String
+  userAgent String?
+  sucesso   Boolean
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+model AccessHistory {
+  id        String   @id @default(uuid())
+  timestamp DateTime @default(now())
+  ipAddress String
+  rota      String
+  metodo    String
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+// ==========================================
+// 11. EXPORTS E RELATÓRIOS (SPRINT 7.7)
+// ==========================================
+
+enum ExportFormat {
+  XLSX
+  CSV
+  PDF
+}
+
+model ExportHistory {
+  id            String       @id @default(uuid())
+  nome          String
+  modulo        String       // 'VENDAS', 'TICKETS', 'TERMINAIS', etc
+  formato       ExportFormat
+  filtros       Json?
+  caminhoArquivo String
+  tamanho       Int?
+  usuarioId     String
+  usuario       User         @relation(fields: [usuarioId], references: [id])
+  createdAt     DateTime     @default(now())
+
+  @@index([usuarioId])
+  @@index([createdAt])
+}
+
+model ScheduledReport {
+  id            String       @id @default(uuid())
+  nome          String
+  modulo        String
+  formato       ExportFormat
+  filtros       Json?
+  cron          String
+  ativo         Boolean      @default(true)
+  destinatarios Json
+  ultimoEnvio   DateTime?
+  createdAt     DateTime     @default(now())
+  usuarioId     String
+  usuario       User         @relation(fields: [usuarioId], references: [id])
+}

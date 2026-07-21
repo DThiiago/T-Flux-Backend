@@ -1,0 +1,17 @@
+{{> header }}
+<div class="container">
+  <div class="header">
+    <h1>Nova Resposta: Chamado #{{ticketId}}</h1>
+  </div>
+  <div class="content">
+    <p>Olá,</p>
+    <p>O chamado <strong>{{titulo}}</strong> acaba de receber uma nova resposta da nossa equipe.</p>
+    <div style="background-color: #1f2233; padding: 15px; border-radius: 4px; margin: 20px 0;">
+      <p style="margin: 0; font-style: italic;">"{{resposta}}"</p>
+    </div>
+    <center>
+      <a href="https://tflux.com/tickets/{{ticketId}}" class="btn">Ver Chamado Completo</a>
+    </center>
+  </div>
+</div>
+{{> footer }}

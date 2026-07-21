@@ -1,0 +1,19 @@
+{{> header }}
+<div class="container">
+  <div class="header">
+    <h1>Chamado Aberto: #{{ticketId}}</h1>
+  </div>
+  <div class="content">
+    <p>Olá,</p>
+    <p>Seu chamado foi registrado com sucesso em nosso sistema.</p>
+    <ul>
+      <li><strong>Título:</strong> {{titulo}}</li>
+      <li><strong>Categoria:</strong> {{categoria}}</li>
+    </ul>
+    <p>Nossa equipe já foi notificada e retornará o mais breve possível.</p>
+    <center>
+      <a href="https://tflux.com/tickets/{{ticketId}}" class="btn">Acompanhar Chamado</a>
+    </center>
+  </div>
+</div>
+{{> footer }}

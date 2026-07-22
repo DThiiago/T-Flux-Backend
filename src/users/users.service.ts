@@ -2,11 +2,14 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { PaginationDto } from '../common/dto/pagination.dto';
 import { paginate, buildSearchWhere } from '../common/helpers/paginate.helper';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -41,10 +44,16 @@ export class UsersService {
       { role: true },
     );
 
+    // Remove a senha de todos os usuários retornados
+    const safeData = result.data.map((user: any) => {
+      const { senha, ...safeUser } = user;
+      return safeUser;
+    });
+
     this.logger.log(
       `findAll: ${result.meta.total} users, page ${page}/${result.meta.pages}`,
     );
-    return result;
+    return { ...result, data: safeData };
   }
 
   async findOne(id: string) {
@@ -53,34 +62,55 @@ export class UsersService {
       include: { role: true },
     });
     if (!user) throw new NotFoundException('Usuário não encontrado');
-    return user;
+    const { senha, ...safeUser } = user;
+    return safeUser;
   }
 
-  async create(data: any) {
+  async create(dto: CreateUserDto) {
     const exists = await this.prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email: dto.email },
     });
     if (exists) throw new ConflictException('Email já cadastrado');
 
-    const hashedPassword = await bcrypt.hash(data.senha || '123456', 10);
+    if (!dto.senha) {
+      throw new BadRequestException('A senha é obrigatória.');
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.senha, 10);
     const user = await this.prisma.user.create({
-      data: { ...data, senha: hashedPassword },
+      data: { ...dto, senha: hashedPassword },
+      include: { role: true },
     });
 
     this.logger.log(`User created: ${user.email} (${user.id})`);
-    return user;
+    const { senha, ...safeUser } = user;
+    return safeUser;
   }
 
-  async update(id: string, data: any) {
-    if (data.senha) {
-      data.senha = await bcrypt.hash(data.senha, 10);
+  async update(id: string, dto: UpdateUserDto) {
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Usuário não encontrado');
+
+    const updateData: any = { ...dto };
+    if (updateData.senha) {
+      updateData.senha = await bcrypt.hash(updateData.senha, 10);
     }
-    const user = await this.prisma.user.update({ where: { id }, data });
+
+    const user = await this.prisma.user.update({
+      where: { id },
+      data: updateData,
+      include: { role: true },
+    });
+
     this.logger.log(`User updated: ${id}`);
-    return user;
+    const { senha, ...safeUser } = user;
+    return safeUser;
   }
 
   async remove(id: string) {
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Usuário não encontrado');
+
     await this.prisma.user.delete({ where: { id } });
     this.logger.log(`User deleted: ${id}`);
     return { message: 'Usuário removido com sucesso.' };

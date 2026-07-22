@@ -3,6 +3,11 @@ import { PassportStrategy } from '@nestjs/passport';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 
+export interface JwtPayload {
+  sub: string;
+  email: string;
+}
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private prisma: PrismaService) {
@@ -13,7 +18,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: any) {
+  async validate(payload: JwtPayload) {
+    if (!payload?.sub) {
+      throw new UnauthorizedException('Token malformado.');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: {
@@ -37,6 +46,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const permissions =
       user.role?.permissions.map((p) => p.permission.slug) || [];
 
-    return { ...user, permissions };
+    const { senha, ...safeUser } = user;
+    return { ...safeUser, permissions };
   }
 }

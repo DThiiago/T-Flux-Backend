@@ -12,6 +12,8 @@ import {
 import { UsersService } from './users.service';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { PaginationDto } from '../common/dto/pagination.dto';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 
 @ApiTags('Users')
 @ApiBearerAuth()
@@ -21,7 +23,7 @@ export class UsersController {
 
   @Post()
   @RequirePermission('users.manage')
-  create(@Body() createUserDto: any) {
+  create(@Body() createUserDto: CreateUserDto) {
     return this.usersService.create(createUserDto);
   }
 
@@ -39,7 +41,7 @@ export class UsersController {
 
   @Patch(':id')
   @RequirePermission('users.manage')
-  update(@Param('id') id: string, @Body() updateUserDto: any) {
+  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
     return this.usersService.update(id, updateUserDto);
   }
 

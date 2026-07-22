@@ -8,21 +8,26 @@ import {
   MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { Logger } from '@nestjs/common';
 import { ChatService } from './chat.service';
 import { JwtService } from '@nestjs/jwt';
+import { PresenceService } from './presence/presence.service';
 
 @WebSocketGateway({
-  cors: { origin: '*' },
+  cors: {
+    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    credentials: true,
+  },
   namespace: 'chat',
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server: Server;
-
-  private activeUsers = new Map<string, string>();
+  private readonly logger = new Logger(ChatGateway.name);
 
   constructor(
-    private chatService: ChatService,
-    private jwtService: JwtService,
+    private readonly chatService: ChatService,
+    private readonly jwtService: JwtService,
+    private readonly presenceService: PresenceService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -35,15 +40,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       // Valida o token
-      const payload = this.jwtService.verify(token);
+      const payload = this.jwtService.verify(token, {
+        secret: process.env.JWT_SECRET || 'tflux_secret_super_seguro_123',
+      });
       const userId = payload.sub;
 
-      this.activeUsers.set(userId, client.id);
+      const { isFirstConnection } = this.presenceService.connect(userId, client.id);
 
       // Armazena o userId no socket para uso posterior nos handlers
       client.data.userId = userId;
 
-      // Busca todos os canais que o usurio tem acesso (Canais Globais Corporativos)
+      // Busca todos os canais que o usuário tem acesso (Canais Globais Corporativos)
       const channels = await this.chatService.getChannelsForUser();
 
       // Junta o socket em todas as salas desses canais automaticamente
@@ -51,30 +58,32 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.join(channel.id);
       });
 
-      // Emite evento de online para os outros
-      this.server.emit('user_online', { userId });
-    } catch (error) {
-      console.error('[WebSocket] Falha na autenticacao do JWT:', error.message);
+      // Emite evento de online para os outros apenas se for a primeira conexão do usuário
+      if (isFirstConnection) {
+        this.server.emit('user_online', { userId });
+      }
+
+      this.logger.log(`[Chat] Usuário ${userId} conectado (Socket: ${client.id})`);
+    } catch (error: any) {
+      this.logger.error(`[Chat] Falha na autenticação do JWT (${client.id}): ${error?.message}`);
       client.disconnect();
     }
   }
 
   handleDisconnect(client: Socket) {
-    const userId = client.data.userId;
-    if (userId) {
-      this.activeUsers.delete(userId);
+    const { userId, wentOffline } = this.presenceService.disconnect(client.id);
+    if (userId && wentOffline) {
       this.server.emit('user_offline', { userId });
+      this.logger.log(`[Chat] Usuário ${userId} desconectado (ficou offline)`);
     }
   }
 
-  // Com o Auto-Join, no precisamos expor "join_channel" explicitamente a menos que
-  // tenhamos canais dinmicos. Vamos manter caso precise reentrar.
   @SubscribeMessage('join_channel')
   async handleJoinChannel(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { channelId: string },
   ) {
-    if (!client.data.userId) return; // No logado
+    if (!client.data.userId) return;
     client.join(data.channelId);
   }
 
@@ -102,8 +111,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       this.server.to(data.channelId).emit('new_message', message);
-    } catch (error) {
-      // Se no tiver permisso (ex: Operador no canal de Comunicados)
+    } catch (error: any) {
       client.emit('error', { message: error.message });
     }
   }

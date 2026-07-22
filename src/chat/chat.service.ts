@@ -125,18 +125,21 @@ export class ChatService implements OnModuleInit {
   }
 
   async markMessageAsRead(messageId: string, userId: string) {
-    // Evita duplicata se já existir
-    const exists = await this.prisma.messageRead.findFirst({
-      where: { messageId, userId },
-    });
-
-    if (!exists) {
-      await this.prisma.messageRead.create({
-        data: {
-          messageId,
-          userId,
-        },
+    try {
+      const exists = await this.prisma.messageRead.findFirst({
+        where: { messageId, userId },
       });
+
+      if (!exists) {
+        await this.prisma.messageRead.create({
+          data: {
+            messageId,
+            userId,
+          },
+        });
+      }
+    } catch (error: any) {
+      // Ignore unique constraint / race condition errors safely
     }
   }
 }

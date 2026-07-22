@@ -5,103 +5,118 @@ import { JwtService } from '@nestjs/jwt';
 import { UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
-jest.mock('bcrypt');
+jest.mock('bcrypt', () => ({
+  compare: jest.fn(),
+  hash: jest.fn(),
+}));
 
 describe('AuthService', () => {
   let service: AuthService;
   let prisma: PrismaService;
-  let jwt: JwtService;
+  let jwtService: JwtService;
 
-  const mockPrisma = {
+  const mockUser = {
+    id: 'user-123',
+    nome: 'João Silva',
+    email: 'joao@tflux.com',
+    senha: '$2b$10$hashedpassword',
+    matricula: 'TF001',
+    postoTrabalho: 'Matriz',
+    avatarUrl: null,
+    role: {
+      nome: 'OPERADOR',
+      permissions: [
+        { permission: { slug: 'sales.view' } },
+      ],
+    },
+  };
+
+  const mockPrismaService = {
     user: {
       findUnique: jest.fn(),
     },
   };
 
-  const mockJwt = {
-    sign: jest.fn(),
-    verify: jest.fn(),
+  const mockJwtService = {
+    sign: jest.fn(() => 'mocked-jwt-token'),
+    verify: jest.fn(() => ({ sub: 'user-123', email: 'joao@tflux.com' })),
   };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
-        { provide: PrismaService, useValue: mockPrisma },
-        { provide: JwtService, useValue: mockJwt },
+        { provide: PrismaService, useValue: mockPrismaService },
+        { provide: JwtService, useValue: mockJwtService },
       ],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
     prisma = module.get<PrismaService>(PrismaService);
-    jwt = module.get<JwtService>(JwtService);
-  });
+    jwtService = module.get<JwtService>(JwtService);
 
-  afterEach(() => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
+  it('deve estar definido', () => {
     expect(service).toBeDefined();
   });
 
   describe('login', () => {
-    it('should throw UnauthorizedException if user not found', async () => {
-      mockPrisma.user.findUnique.mockResolvedValue(null);
+    it('deve autenticar o usuário com credenciais válidas e retornar tokens', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+      const result = await service.login({
+        email: 'joao@tflux.com',
+        password: 'password123',
+      });
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { email: 'joao@tflux.com' },
+        include: expect.any(Object),
+      });
+      expect(result).toHaveProperty('accessToken', 'mocked-jwt-token');
+      expect(result).toHaveProperty('refreshToken', 'mocked-jwt-token');
+      expect(result.user.email).toBe('joao@tflux.com');
+      expect(result.user.permissions).toContain('sales.view');
+    });
+
+    it('deve lançar UnauthorizedException quando o e-mail não existir', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue(null);
+
       await expect(
-        service.login({ email: 'test@test.com', password: '123' }),
+        service.login({ email: 'inexistente@tflux.com', password: '123' }),
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('should throw UnauthorizedException if password does not match', async () => {
-      mockPrisma.user.findUnique.mockResolvedValue({
-        senha: 'hashed_password',
-      });
+    it('deve lançar UnauthorizedException se a senha for incorreta', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
       (bcrypt.compare as jest.Mock).mockResolvedValue(false);
 
       await expect(
-        service.login({ email: 'test@test.com', password: '123' }),
+        service.login({ email: 'joao@tflux.com', password: 'senhaincorreta' }),
       ).rejects.toThrow(UnauthorizedException);
-    });
-
-    it('should return tokens and user payload on success', async () => {
-      const mockUser = {
-        id: '1',
-        email: 'test@test.com',
-        senha: 'hashed_password',
-        role: { permissions: [{ permission: { slug: 'admin' } }] },
-      };
-      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
-      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
-      mockJwt.sign.mockReturnValue('token');
-
-      const result = await service.login({
-        email: 'test@test.com',
-        password: '123',
-      });
-
-      expect(result).toHaveProperty('accessToken', 'token');
-      expect(result).toHaveProperty('refreshToken', 'token');
-      expect(result.user).toHaveProperty('email', 'test@test.com');
-      expect(result.user.permissions).toContain('admin');
     });
   });
 
   describe('refresh', () => {
-    it('should throw UnauthorizedException on invalid token', async () => {
-      mockJwt.verify.mockImplementation(() => {
-        throw new Error();
-      });
-      await expect(service.refresh('bad_token')).rejects.toThrow(
-        UnauthorizedException,
-      );
+    it('deve renovar o accessToken se o refreshToken for válido', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: 'user-123', email: 'joao@tflux.com' });
+
+      const result = await service.refresh('valid-refresh-token');
+
+      expect(result).toHaveProperty('accessToken', 'mocked-jwt-token');
     });
 
-    it('should return new access token on success', async () => {
-      mockJwt.verify.mockReturnValue({ sub: '1', email: 'test@test.com' });
-      mockJwt.sign.mockReturnValue('new_access_token');
-      const result = await service.refresh('good_token');
-      expect(result).toHaveProperty('accessToken', 'new_access_token');
+    it('deve lançar UnauthorizedException se o refreshToken for inválido', async () => {
+      mockJwtService.verify.mockImplementation(() => {
+        throw new Error('Invalid token');
+      });
+
+      await expect(service.refresh('invalid-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
   });
 });

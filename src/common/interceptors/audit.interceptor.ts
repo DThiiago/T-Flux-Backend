@@ -43,8 +43,12 @@ export class AuditInterceptor implements NestInterceptor {
     if (!MUTATION_METHODS.includes(method)) return next.handle();
 
     const url = req.url;
+    const rawForwarded = req.headers['x-forwarded-for'];
     const ip =
-      (req.headers['x-forwarded-for'] as string) ?? req.ip ?? 'unknown';
+      (Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded?.split(',')[0])?.trim() ??
+      req.ip ??
+      req.socket.remoteAddress ??
+      'unknown';
     const userAgent = req.headers['user-agent'] ?? null;
     const user = (req as any).user;
     const userId = user?.id ?? null;

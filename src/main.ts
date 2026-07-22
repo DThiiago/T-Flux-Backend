@@ -9,12 +9,16 @@ import * as Sentry from '@sentry/node';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 
 async function bootstrap() {
-  Sentry.init({
-    dsn: process.env.SENTRY_DSN,
-    integrations: [nodeProfilingIntegration()],
-    tracesSampleRate: 1.0,
-    profilesSampleRate: 1.0,
-  });
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  if (process.env.SENTRY_DSN) {
+    Sentry.init({
+      dsn: process.env.SENTRY_DSN,
+      integrations: [nodeProfilingIntegration()],
+      tracesSampleRate: isProduction ? 0.1 : 1.0,
+      profilesSampleRate: isProduction ? 0.1 : 1.0,
+    });
+  }
 
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(AppLogger));
@@ -45,16 +49,18 @@ async function bootstrap() {
     }),
   );
 
-  // Swagger Documentation
-  const config = new DocumentBuilder()
-    .setTitle('T-FLUX API')
-    .setDescription('Documentação Oficial da API do T-FLUX')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
+  // Swagger Documentation (desabilitar em produção se SWAGGER_ENABLED=false)
+  if (process.env.SWAGGER_ENABLED !== 'false') {
+    const config = new DocumentBuilder()
+      .setTitle('T-FLUX API')
+      .setDescription('Documentação Oficial da API do T-FLUX')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('docs', app, document);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

@@ -49,7 +49,7 @@ export class SalesService {
       limit,
       {
         user: { select: { nome: true, matricula: true } },
-        terminal: { select: { identificador: true, estabelecimento: true } },
+        terminal: { select: { identificador: true, nomePosto: true } },
       },
     );
 

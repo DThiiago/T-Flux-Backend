@@ -42,6 +42,8 @@ export class AuthController {
 
   @Get('me')
   getProfile(@CurrentUser() user: any) {
-    return user;
+    if (!user) return null;
+    const { senha, ...safeUser } = user;
+    return safeUser;
   }
 }
